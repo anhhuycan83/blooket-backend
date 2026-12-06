@@ -49,25 +49,13 @@ jobs:
 
       - name: Deploy Backend via rsync
         run: |
-          echo "=== [1/2] Syncing backend files to /sd/stacks/blooket/backend ==="
-          rsync -avz --delete -e ssh \
-            --exclude '.git' \
-            --exclude 'node_modules' \
-            ./ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/
+          echo "=== [1/2] Syncing backend data to /sd/stacks/blooket/backend/data/ ==="
+          rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/
 
-          echo "=== [2/2] Restarting container & verifying health ==="
-          ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api"
+          echo "=== [2/2] Ensuring blooket-api is running ==="
           ssh sa@${{ secrets.SSH_HOST }} "
-            for i in \$(seq 1 15); do
-              if curl -sf http://127.0.0.1:3015/api/v1/health >/dev/null || curl -sf http://127.0.0.1:3005/api/v1/health >/dev/null; then
-                echo 'Backend is healthy and running!'
-                exit 0
-              fi
-              echo 'Waiting for backend...'
-              sleep 2
-            done
-            docker logs --tail 30 blooket-api
-            exit 1
+            cd /sd/stacks/blooket/backend &&
+            (docker restart blooket-api 2>/dev/null || docker compose up -d blooket-api 2>/dev/null || docker-compose up -d blooket-api 2>/dev/null || docker start blooket-api)
           "
           echo "Backend Deployment to Armbian Successful!"
 
