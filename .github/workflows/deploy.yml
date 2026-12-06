@@ -40,45 +40,68 @@ jobs:
 
       - name: Deploy Backend via rsync
         run: |
-          echo "=== Step 1: Cleaning disk space on Armbian ==="
-          ssh sa@${{ secrets.SSH_HOST }} "
-            df -h /sd 2>/dev/null || true
-            docker system prune -af 2>/dev/null || sudo docker system prune -af 2>/dev/null || true
-            sudo journalctl --vacuum-time=1d 2>/dev/null || true
-            df -h /sd 2>/dev/null || true
-          "
+          set +e
+          DIAG=""
 
-          echo "=== Step 2: Syncing source + data to Armbian ==="
+          echo "=== Step 1: Disk + docker sanity on Armbian ==="
+          DIAG=$(ssh sa@${{ secrets.SSH_HOST }} "
+            echo '### df -h /sd'; df -h /sd 2>&1 | tail -2
+            echo '### docker version'; (docker version --format '{{.Server.Version}}' 2>&1 | head -2)
+            echo '### compose availability'
+            (docker compose version 2>&1 | head -1) || true
+            (docker-compose version 2>&1 | head -1) || true
+            echo '### containers'; (docker ps -a --format '{{.Names}} | {{.Status}} | {{.Image}}' 2>&1 | head -10) || sudo docker ps -a --format '{{.Names}} | {{.Status}}' 2>&1 | head -10
+            echo '### blooket-api logs (tail 25)'
+            (docker logs --tail 25 blooket-api 2>&1) || (sudo docker logs --tail 25 blooket-api 2>&1) || echo 'no logs'
+          " 2>&1)
+          echo "$DIAG"
+          FLAT=$(echo "$DIAG" | tr '\r\n' '~' | cut -c1-3500)
+          echo "::warning title=ArmbianDiag::$FLAT"
+
+          echo "=== Step 2: Pruning to free disk ==="
+          ssh sa@${{ secrets.SSH_HOST }} "docker system prune -af 2>/dev/null || sudo docker system prune -af 2>/dev/null || true; sudo journalctl --vacuum-time=1d 2>/dev/null || true" || true
+
+          echo "=== Step 3: Syncing source + data to Armbian ==="
           rsync -avz -e ssh --delete \
             --exclude '.git' \
             --exclude 'node_modules' \
             --exclude 'dist' \
             ./ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/
 
-          echo "=== Step 3: Rebuilding & starting container ==="
-          ssh sa@${{ secrets.SSH_HOST }} "
-            cd /sd/stacks/blooket/backend
-            (docker compose up -d --build blooket-api 2>/dev/null \
-              || sudo docker compose up -d --build blooket-api 2>/dev/null \
-              || docker-compose up -d --build blooket-api 2>/dev/null \
-              || sudo docker-compose up -d --build blooket-api 2>/dev/null) || true
-            docker restart blooket-api 2>/dev/null || sudo docker restart blooket-api 2>/dev/null || true
-          "
+          echo "=== Step 4: Rebuilding & starting container ==="
+          BUILD=$(ssh sa@${{ secrets.SSH_HOST }} "
+            cd /sd/stacks/blooket/backend || exit 3
+            if docker compose version >/dev/null 2>&1; then
+              docker compose up -d --build blooket-api 2>&1 | tail -25
+            elif command -v docker-compose >/dev/null 2>&1; then
+              docker-compose up -d --build blooket-api 2>&1 | tail -25
+            else
+              echo 'compose not found, plain docker restart'; docker restart blooket-api 2>&1
+            fi
+            echo '### status after up'
+            docker ps -a --format '{{.Names}} | {{.Status}}' 2>&1 | head -10
+          " 2>&1)
+          echo "$BUILD"
+          BFLAT=$(echo "$BUILD" | tr '\r\n' '~' | cut -c1-3500)
+          echo "::warning title=BuildResult::$BFLAT"
 
-          echo "=== Step 4: Verifying health ==="
-          ssh sa@${{ secrets.SSH_HOST }} "
+          echo "=== Step 5: Verifying health ==="
+          HEAL=$(ssh sa@${{ secrets.SSH_HOST }} "
             for i in \$(seq 1 20); do
               if curl -sf http://127.0.0.1:3015/api/v1/health >/dev/null || curl -sf http://127.0.0.1:3005/api/v1/health >/dev/null; then
-                echo 'Backend is healthy and running!'
-                exit 0
+                echo 'HEALTH_OK'; exit 0
               fi
-              echo 'Waiting for backend... ('\$i'/20)'
               sleep 2
             done
-            echo '--- docker ps ---'
-            docker ps -a | head -20
-            echo '--- container logs ---'
-            docker logs --tail 40 blooket-api 2>&1 || sudo docker logs --tail 40 blooket-api 2>&1 || true
+            echo 'HEALTH_FAIL'
+            docker ps -a --format '{{.Names}} | {{.Status}}' 2>&1 | head -10
+            docker logs --tail 30 blooket-api 2>&1 || true
             exit 1
-          "
+          " 2>&1)
+          echo "$HEAL"
+          if ! echo "$HEAL" | grep -q 'HEALTH_OK'; then
+            HFLAT=$(echo "$HEAL" | tr '\r\n' '~' | cut -c1-3500)
+            echo "::error title=HealthFailure::$HFLAT"
+            exit 1
+          fi
           echo "Backend Deployment to Armbian Successful!"
