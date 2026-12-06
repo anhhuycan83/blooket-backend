@@ -21,7 +21,6 @@ services:
             - DATA_DIR=/app/data
         volumes:
             - ./data:/app/data
-            - ./dist:/app/dist
         ports:
             - "3005:3000"
         networks:
