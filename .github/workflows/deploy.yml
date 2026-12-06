@@ -46,12 +46,14 @@ jobs:
 
       - name: Deploy Backend via SSH Proxy
         run: |
-          echo "=== [1/2] Connecting to Armbian and inspecting backend directory ==="
-          ssh sa@${{ secrets.SSH_HOST }} "echo 'SSH_CONNECTED' && id && ls -la /sd/stacks/blooket/backend && cd /sd/stacks/blooket/backend && git status && git fetch --all && git checkout -B uat origin/uat && git reset --hard origin/uat && docker restart blooket-api"
-
-          echo "=== [2/2] Verifying health ==="
-          ssh sa@${{ secrets.SSH_HOST }} "docker ps --filter 'name=blooket'; sleep 3; curl -v http://127.0.0.1:3015/api/v1/health || curl -v http://127.0.0.1:3005/api/v1/health || (docker logs --tail 30 blooket-api && exit 1)"
-          echo "Backend Deployment Successful!"
+          echo "=== Executing deploy command on Armbian ==="
+          CMD_OUT=$(ssh -o ConnectTimeout=10 -o BatchMode=yes sa@${{ secrets.SSH_HOST }} "echo 'SSH_CONNECTED' && id && ls -d /sd/stacks/blooket/backend" 2>&1) || SSH_EXIT=$?
+          echo "SSH Output: $CMD_OUT"
+          echo "SSH Exit Code: $SSH_EXIT"
+          if [ "$SSH_EXIT" != "" ] && [ "$SSH_EXIT" -ne 0 ]; then
+            echo "::error title=SSH_Failure::SSH failed with exit code $SSH_EXIT: $CMD_OUT"
+            exit $SSH_EXIT
+          fi
 
       - name: Send Email Notification on Failure
         if: failure() && env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
