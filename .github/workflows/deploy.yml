@@ -47,13 +47,28 @@ jobs:
               ProxyCommand cloudflared access ssh --hostname %h
           EOF
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build TypeScript
+        run: |
+          npm ci || npm install
+          npm run build
+
       - name: Deploy Backend via rsync
         run: |
-          echo "=== [1/2] Syncing backend data to /sd/stacks/blooket/backend/data/ ==="
+          echo "=== [1/2] Syncing backend files to Armbian ==="
           rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/
+          rsync -avz -e ssh ./dist/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/dist/
+          rsync -avz -e ssh ./package.json ./docker-compose.yaml sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/
 
           echo "=== [2/2] Ensuring blooket-api is running ==="
-          ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api || docker start blooket-api"
+          ssh sa@${{ secrets.SSH_HOST }} "
+            cd /sd/stacks/blooket/backend &&
+            (docker compose up -d blooket-api 2>/dev/null || docker-compose up -d blooket-api 2>/dev/null || docker restart blooket-api || docker start blooket-api)
+          "
           echo "Backend Deployment to Armbian Successful!"
 
       - name: Send Email Notification on Failure
