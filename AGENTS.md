@@ -19,9 +19,25 @@ Khi bắt đầu làm việc trong workspace `android-blooket` ở bất kỳ se
    * **Backend:** Mỗi lần sửa dữ liệu (`data/`) hoặc code (`src/`) ở `backend/`, phải tăng `"backendVersion"` trong `backend/data/curriculum_tree.json` (và `"version"` trong `backend/package.json` khi sửa code API).
    * **Frontend:** Quản lý qua `frontend/pubspec.yaml` và `frontend/lib/services/release_notes_data.dart`.
 5. **Quy ước Subject ID hiện hành (không đặt trùng):**
-   * Lớp 5 (`grade: 5`): `english`, `math`, `science` (Cambridge EN), `geography` (Địa Lý), `science_vn` (Khoa Học 5 Tiếng Việt HK1).
+   * Lớp 5 (`grade: 5`): `english`, `math`, `science` (Cambridge EN), `geography` (Địa Lý), `science_vn` (Khoa Học 5 Tiếng Việt HK1), `korean` (Tiếng Hàn Korea).
+   * Khối Lớp / Tab (`grades`): `g5` (Lớp 5), `g6` (Lớp 6), `g7` (Lớp 7), `toeic` (TOEIC), `korea` (Tiếng Hàn).
    * TOEIC (`grade: 0`): `ets_2026_lc`, `ets_2026_rc`, `ets_2026_all` (placeholder: `ets_2024`, `ets_2023`).
    * Icon Flutter hiện có sẵn trên bản live: `"school"`, `"calculate"`, `"science"`.
 6. **Trạng thái nền tảng:**
    * Đang chạy **Web** & **Android** (Google Play Closed Testing 14 ngày & Firebase Tester).
    * **iOS / TestFlight chưa triển khai** vào thời điểm này — không tự động thêm file/workflow iOS khi chưa có yêu cầu.
+
+---
+
+## Ghi chú xác thực Git Bitbucket (Tài khoản công ty Hudson)
+* Link tập trung duy nhất để tạo Token cho Git commands trên Bitbucket:
+  👉 **https://id.atlassian.com/manage-profile/security/api-tokens**
+* **Bắt buộc phải cấp đầy đủ 6 quyền (permissions/scopes):**
+  1. `read:user:bitbucket`
+  2. `read:workspace:bitbucket`
+  3. `read:repository:bitbucket`
+  4. `write:repository:bitbucket`
+  5. `read:pullrequest:bitbucket`
+  6. `write:pullrequest:bitbucket`
+* Profile git tương ứng lưu tại: `C:\Users\huy\.gitconfig-hudson` (tự động nạp khi làm việc với repo Bitbucket).
+
