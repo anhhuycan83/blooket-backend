@@ -17,6 +17,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
       - name: Install cloudflared & Setup SSH
         run: |
           if [ -z "${{ secrets.SSH_HOST }}" ]; then
@@ -44,19 +47,16 @@ jobs:
               ProxyCommand cloudflared access ssh --hostname %h
           EOF
 
-      - name: Deploy Backend via SSH Proxy
+      - name: Deploy Backend via rsync
         run: |
-          echo "=== [1/2] Syncing code on Armbian and restarting container ==="
-          ssh sa@${{ secrets.SSH_HOST }} "
-            cd /sd/stacks/blooket/backend &&
-            git config --global --add safe.directory /sd/stacks/blooket/backend &&
-            git fetch origin uat &&
-            git checkout -B uat origin/uat &&
-            git reset --hard origin/uat &&
-            docker restart blooket-api
-          "
+          echo "=== [1/2] Syncing backend files to /sd/stacks/blooket/backend ==="
+          rsync -avz --delete -e ssh \
+            --exclude '.git' \
+            --exclude 'node_modules' \
+            ./ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/
 
-          echo "=== [2/2] Verifying health ==="
+          echo "=== [2/2] Restarting container & verifying health ==="
+          ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api"
           ssh sa@${{ secrets.SSH_HOST }} "
             for i in \$(seq 1 15); do
               if curl -sf http://127.0.0.1:3015/api/v1/health >/dev/null || curl -sf http://127.0.0.1:3005/api/v1/health >/dev/null; then
@@ -66,11 +66,33 @@ jobs:
               echo 'Waiting for backend...'
               sleep 2
             done
-            echo 'Health check failed! Container logs:'
             docker logs --tail 30 blooket-api
             exit 1
           "
           echo "Backend Deployment to Armbian Successful!"
+
+      - name: Send Email Notification on Failure
+        if: failure() && env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        uses: dawidd6/action-send-mail@v3
+        env:
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "[FAILED] ${{ github.repository }} - ${{ github.workflow }} (${{ github.ref_name }})"
+          to: ${{ secrets.MAIL_TO || secrets.MAIL_USERNAME }}
+          from: "GitHub Actions <${{ secrets.MAIL_USERNAME }}>"
+          body: |
+            Workflow: ${{ github.workflow }}
+            Repository: ${{ github.repository }}
+            Branch / Tag: ${{ github.ref_name }}
+            Commit: ${{ github.sha }}
+            Actor: ${{ github.actor }}
+            Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       - name: Send Email Notification on Failure
         if: failure() && env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
