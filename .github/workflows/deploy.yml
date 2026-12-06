@@ -40,9 +40,16 @@ jobs:
 
       - name: Deploy Backend via rsync
         run: |
-          echo "=== [1/2] Syncing backend data to Armbian ==="
-          rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/
+          echo "=== Step A: Syncing data ==="
+          if ! rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/; then
+            RSYNC_ERR=$?
+            echo "::error title=Rsync_Failed::rsync failed with code $RSYNC_ERR"
+            exit $RSYNC_ERR
+          fi
 
-          echo "=== [2/2] Restarting container ==="
-          ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api"
-          echo "Backend Deployment to Armbian Successful!"
+          echo "=== Step B: Restarting container ==="
+          if ! ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api"; then
+            DOCKER_ERR=$?
+            echo "::error title=Docker_Failed::docker restart failed with code $DOCKER_ERR"
+            exit $DOCKER_ERR
+          fi
