@@ -10,6 +10,7 @@ on:
       - 'tsconfig.json'
       - 'Dockerfile'
       - 'docker-compose.yaml'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 jobs:
@@ -40,11 +41,11 @@ jobs:
         run: |
           ssh -T sa@${{ secrets.SSH_HOST }} << 'EOF'
             set -e
-            echo "=== [1/3] Pulling latest changes from uat ==="
+            echo "=== [1/3] Syncing latest code from uat ==="
             cd /sd/stacks/blooket/backend
             git fetch origin uat
             git checkout uat 2>/dev/null || git checkout -b uat origin/uat
-            git pull origin uat
+            git reset --hard origin/uat
 
             echo "=== [2/3] Restarting container ==="
             docker restart blooket-api
