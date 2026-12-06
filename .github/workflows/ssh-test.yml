@@ -1,0 +1,43 @@
+name: SSH Diagnostics (temporary)
+
+on:
+  push:
+    branches: [ uat ]
+    paths:
+      - '.github/workflows/ssh-test.yml'
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install cloudflared & Setup SSH
+        run: |
+          curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared.deb
+          rm cloudflared.deb
+          cloudflared --version || true
+
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          echo "key bytes: $(wc -c < ~/.ssh/id_rsa)"
+
+          cat << 'EOF' > ~/.ssh/config
+          Host ${{ secrets.SSH_HOST }}
+              User sa
+              IdentityFile ~/.ssh/id_rsa
+              StrictHostKeyChecking no
+              ProxyCommand cloudflared access ssh --hostname %h
+          EOF
+
+      - name: Probe SSH with verbose logging
+        run: |
+          set +e
+          OUT=$(ssh -vvv -o ConnectTimeout=25 -o BatchMode=yes sa@${{ secrets.SSH_HOST }} "echo SSH_OK; hostname; id" 2>&1)
+          CODE=$?
+          echo "$OUT"
+          echo "SSH_EXIT=$CODE"
+          LAST=$(echo "$OUT" | grep -viE 'debug[23]' | tail -25 | tr '\r\n' '~' | cut -c1-3500)
+          echo "::warning title=SSHDetail::exit=$CODE || $LAST"
+          exit 0
