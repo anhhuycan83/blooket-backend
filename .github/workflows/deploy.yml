@@ -47,10 +47,25 @@ jobs:
       - name: Deploy Backend via SSH Proxy
         run: |
           echo "=== [1/2] Syncing code on Armbian and restarting container ==="
-          CMD_OUT=$(ssh -o ConnectTimeout=15 -o BatchMode=yes sa@${{ secrets.SSH_HOST }} "cd /sd/stacks/blooket/backend && git fetch origin && git checkout -B uat origin/uat && git reset --hard origin/uat && docker restart blooket-api" 2>&1) || SSH_EXIT=$?
+          CMD_OUT=$(ssh -o ConnectTimeout=15 -o BatchMode=yes sa@${{ secrets.SSH_HOST }} '
+            git config --global --add safe.directory /sd/stacks/blooket/backend 2>&1 || true
+            cd /sd/stacks/blooket/backend
+            echo "--- remote URL ---"
+            git remote -v
+            echo "--- git status ---"
+            git status
+            echo "--- git fetch ---"
+            git fetch --all --prune
+            echo "--- git checkout ---"
+            git checkout -B uat origin/uat
+            echo "--- git reset ---"
+            git reset --hard origin/uat
+            echo "--- docker restart ---"
+            docker restart blooket-api
+          ' 2>&1) || SSH_EXIT=$?
           echo "$CMD_OUT"
           if [ "$SSH_EXIT" != "" ] && [ "$SSH_EXIT" -ne 0 ]; then
-            echo "::error title=Deploy_Failure::Deploy failed: $CMD_OUT"
+            echo "::error title=Deploy_Failure::Deploy failed (exit $SSH_EXIT): $CMD_OUT"
             exit $SSH_EXIT
           fi
 
