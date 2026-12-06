@@ -46,16 +46,31 @@ jobs:
 
       - name: Deploy Backend via SSH Proxy
         run: |
-          echo "=== Debugging SSH Connection ==="
-          ssh -vvv sa@${{ secrets.SSH_HOST }} "id" > ssh_out.log 2> ssh_debug.log || SSH_ERR=$?
-          echo "SSH Exit: $SSH_ERR"
-          echo "=== SSH OUT ==="
-          cat ssh_out.log || true
-          echo "=== SSH DEBUG TAIL ==="
-          cat ssh_debug.log | tail -n 30 || true
-          DEBUG_MSG=$(cat ssh_debug.log | tail -n 15 | tr '\r\n' ' | ')
-          echo "::error title=SSH_Debug::$DEBUG_MSG"
-          exit 1
+          echo "=== [1/2] Syncing code on Armbian and restarting container ==="
+          ssh sa@${{ secrets.SSH_HOST }} "
+            cd /sd/stacks/blooket/backend &&
+            git config --global --add safe.directory /sd/stacks/blooket/backend &&
+            git fetch origin uat &&
+            git checkout -B uat origin/uat &&
+            git reset --hard origin/uat &&
+            docker restart blooket-api
+          "
+
+          echo "=== [2/2] Verifying health ==="
+          ssh sa@${{ secrets.SSH_HOST }} "
+            for i in \$(seq 1 15); do
+              if curl -sf http://127.0.0.1:3015/api/v1/health >/dev/null || curl -sf http://127.0.0.1:3005/api/v1/health >/dev/null; then
+                echo 'Backend is healthy and running!'
+                exit 0
+              fi
+              echo 'Waiting for backend...'
+              sleep 2
+            done
+            echo 'Health check failed! Container logs:'
+            docker logs --tail 30 blooket-api
+            exit 1
+          "
+          echo "Backend Deployment to Armbian Successful!"
 
       - name: Send Email Notification on Failure
         if: failure() && env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
