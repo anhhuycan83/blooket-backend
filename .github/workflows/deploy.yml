@@ -1,4 +1,4 @@
-name: Deploy Backend to Armbian
+﻿name: Deploy Backend to Armbian
 
 on:
   push:
@@ -16,6 +16,10 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      MAIL_TO: ${{ secrets.MAIL_TO }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -38,9 +42,24 @@ jobs:
               ProxyCommand cloudflared access ssh --hostname %h
           EOF
 
-      - name: Deploy Backend via rsync
+      - name: Detect whether a Docker rebuild is required
+        id: detect
         run: |
-          echo "=== Step 1: Syncing source + data to Armbian ==="
+          BEFORE="${{ github.event.before }}"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            echo "needs_build=0" >> "$GITHUB_OUTPUT"
+            echo "No previous SHA (manual run) -> restart only"
+          elif git diff --name-only "$BEFORE" "${{ github.sha }}" 2>/dev/null | grep -qE '^(src/|package\.json|tsconfig\.json|Dockerfile)'; then
+            echo "needs_build=1" >> "$GITHUB_OUTPUT"
+            echo "Code changed -> rebuild image"
+          else
+            echo "needs_build=0" >> "$GITHUB_OUTPUT"
+            echo "Data-only change -> restart container"
+          fi
+
+      - name: Sync files to Armbian
+        run: |
+          echo "=== rsync source + data (.env is excluded and never deleted) ==="
           rsync -avz -e ssh --delete \
             --exclude '.git' \
             --exclude 'node_modules' \
@@ -50,42 +69,49 @@ jobs:
             --exclude '*.log' \
             ./ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/
 
-          echo "=== Step 2: Prune + rebuild + health check in ONE SSH session ==="
-          ssh -T sa@${{ secrets.SSH_HOST }} << 'EOF'
-          set -e
-          cd /sd/stacks/blooket/backend
-
-          echo "--- disk before ---"
-          df -h /sd | tail -1 || true
-
-          echo "--- prune ---"
-          docker system prune -af >/dev/null 2>&1 || sudo docker system prune -af >/dev/null 2>&1 || true
-
-          echo "--- rebuild & start ---"
-          # IMPORTANT: only touch blooket-api. Never recreate blooket-tunnel,
-          # so a missing .env / TUNNEL_TOKEN can never take the public site down.
-          if command -v docker-compose >/dev/null 2>&1; then
-            docker-compose up -d --build blooket-api || sudo docker-compose up -d --build blooket-api
-          elif docker compose version >/dev/null 2>&1; then
-            docker compose up -d --build blooket-api || sudo docker compose up -d --build blooket-api
+      - name: Apply changes on Armbian (short SSH session)
+        run: |
+          if [ "${{ steps.detect.outputs.needs_build }}" = "1" ]; then
+            echo "=== Starting detached rebuild (runs on server, SSH exits immediately) ==="
+            ssh -T sa@${{ secrets.SSH_HOST }} \
+              "cd /sd/stacks/blooket/backend && setsid nohup docker-compose up -d --build blooket-api < /dev/null > /tmp/blooket-deploy.log 2>&1 & echo STARTED"
           else
-            docker restart blooket-api || sudo docker restart blooket-api
+            echo "=== Data-only: restarting blooket-api ==="
+            ssh -T sa@${{ secrets.SSH_HOST }} "docker restart blooket-api"
           fi
 
-          echo "--- container status ---"
-          (docker ps -a --format '{{.Names}} | {{.Status}}' | head -10) || (sudo docker ps -a --format '{{.Names}} | {{.Status}}' | head -10)
-
-          echo "--- health check ---"
-          for i in $(seq 1 25); do
-            if curl -sf http://127.0.0.1:3015/api/v1/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:3005/api/v1/health >/dev/null 2>&1; then
-              echo "HEALTH_OK"
+      - name: Wait for healthy backend (poll with short SSH calls)
+        run: |
+          for i in $(seq 1 40); do
+            CODE=$(ssh -o ConnectTimeout=15 -T sa@${{ secrets.SSH_HOST }} \
+              "curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:3015/api/v1/health" 2>/dev/null | tr -d '\r')
+            echo "attempt $i -> HTTP ${CODE:-<none>}"
+            if [ "$CODE" = "200" ]; then
+              echo "Backend is healthy!"
               exit 0
             fi
-            sleep 3
+            sleep 15
           done
 
-          echo "HEALTH_FAIL - container logs:"
-          (docker logs --tail 40 blooket-api 2>&1) || (sudo docker logs --tail 40 blooket-api 2>&1) || true
+          echo "Health check failed. Diagnostics:"
+          ssh -T sa@${{ secrets.SSH_HOST }} "tail -30 /tmp/blooket-deploy.log 2>/dev/null; echo '--- ps ---'; docker ps -a --format '{{.Names}} | {{.Status}}' | head -10; echo '--- logs ---'; docker logs --tail 40 blooket-api 2>&1" || true
           exit 1
-          EOF
-          echo "Backend Deployment to Armbian Successful!"
+
+      - name: Send Email Notification on Failure
+        if: failure() && env.MAIL_USERNAME != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ env.MAIL_USERNAME }}
+          password: ${{ env.MAIL_PASSWORD }}
+          subject: "[FAILED] ${{ github.repository }} - ${{ github.workflow }} (${{ github.ref_name }})"
+          to: ${{ env.MAIL_TO || env.MAIL_USERNAME }}
+          from: "GitHub Actions <${{ env.MAIL_USERNAME }}>"
+          body: |
+            Workflow: ${{ github.workflow }}
+            Repository: ${{ github.repository }}
+            Branch / Tag: ${{ github.ref_name }}
+            Commit: ${{ github.sha }}
+            Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
