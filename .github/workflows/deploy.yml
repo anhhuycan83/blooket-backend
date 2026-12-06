@@ -41,15 +41,20 @@ jobs:
       - name: Deploy Backend via rsync
         run: |
           echo "=== Step A: Syncing data ==="
-          if ! rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/; then
-            RSYNC_ERR=$?
-            echo "::error title=Rsync_Failed::rsync failed with code $RSYNC_ERR"
+          RSYNC_OUT=$(rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/ 2>&1) || RSYNC_ERR=$?
+          echo "$RSYNC_OUT"
+          if [ "$RSYNC_ERR" != "" ] && [ "$RSYNC_ERR" -ne 0 ]; then
+            CLEAN_OUT=$(echo "$RSYNC_OUT" | tr '\r\n' ' | ')
+            echo "::error title=Rsync_Detail::code $RSYNC_ERR: $CLEAN_OUT"
             exit $RSYNC_ERR
           fi
 
           echo "=== Step B: Restarting container ==="
-          if ! ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api"; then
-            DOCKER_ERR=$?
-            echo "::error title=Docker_Failed::docker restart failed with code $DOCKER_ERR"
+          DOCKER_OUT=$(ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api" 2>&1) || DOCKER_ERR=$?
+          echo "$DOCKER_OUT"
+          if [ "$DOCKER_ERR" != "" ] && [ "$DOCKER_ERR" -ne 0 ]; then
+            CLEAN_DOC=$(echo "$DOCKER_OUT" | tr '\r\n' ' | ')
+            echo "::error title=Docker_Detail::code $DOCKER_ERR: $CLEAN_DOC"
             exit $DOCKER_ERR
           fi
+          echo "Backend Deployment to Armbian Successful!"
