@@ -4,8 +4,8 @@ on:
   push:
     branches: [ uat ]
     paths:
-      - 'src/**'
       - 'data/**'
+      - 'src/**'
       - 'package.json'
       - 'tsconfig.json'
       - 'Dockerfile'
@@ -22,15 +22,6 @@ jobs:
 
       - name: Install cloudflared & Setup SSH
         run: |
-          if [ -z "${{ secrets.SSH_HOST }}" ]; then
-            echo "::error::SSH_HOST secret is empty or not set in repository secrets!"
-            exit 1
-          fi
-          if [ -z "${{ secrets.SSH_PRIVATE_KEY }}" ]; then
-            echo "::error::SSH_PRIVATE_KEY secret is empty or not set in repository secrets!"
-            exit 1
-          fi
-
           curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
           sudo dpkg -i cloudflared.deb
           rm cloudflared.deb
@@ -47,47 +38,11 @@ jobs:
               ProxyCommand cloudflared access ssh --hostname %h
           EOF
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Build TypeScript
-        run: |
-          npm ci || npm install
-          npm run build
-
-      - name: Fix permissions on Armbian
-        run: |
-          ssh sa@${{ secrets.SSH_HOST }} "sudo chown -R sa:sa /sd/stacks/blooket/backend 2>/dev/null || true"
-
       - name: Deploy Backend via rsync
         run: |
-          echo "=== [1/2] Syncing backend data to /sd/stacks/blooket/backend/data/ ==="
+          echo "=== [1/2] Syncing backend data to Armbian ==="
           rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/
 
-          echo "=== [2/2] Restarting blooket-api container ==="
-          ssh sa@${{ secrets.SSH_HOST }} "
-            docker restart blooket-api 2>/dev/null || sudo docker restart blooket-api 2>/dev/null || (cd /sd/stacks/blooket/backend && (docker compose up -d 2>/dev/null || sudo docker compose up -d 2>/dev/null || docker-compose up -d 2>/dev/null || sudo docker-compose up -d 2>/dev/null))
-          "
+          echo "=== [2/2] Restarting container ==="
+          ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api"
           echo "Backend Deployment to Armbian Successful!"
-
-      - name: Send Email Notification on Failure
-        if: failure() && secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != ''
-        uses: dawidd6/action-send-mail@v3
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          secure: true
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "[FAILED] ${{ github.repository }} - ${{ github.workflow }} (${{ github.ref_name }})"
-          to: ${{ secrets.MAIL_TO || secrets.MAIL_USERNAME }}
-          from: "GitHub Actions <${{ secrets.MAIL_USERNAME }}>"
-          body: |
-            Workflow: ${{ github.workflow }}
-            Repository: ${{ github.repository }}
-            Branch / Tag: ${{ github.ref_name }}
-            Commit: ${{ github.sha }}
-            Actor: ${{ github.actor }}
-            Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
