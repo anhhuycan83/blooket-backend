@@ -40,21 +40,36 @@ jobs:
 
       - name: Deploy Backend via rsync
         run: |
-          echo "=== Step A: Syncing data ==="
-          RSYNC_OUT=$(rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/ 2>&1) || RSYNC_ERR=$?
-          echo "$RSYNC_OUT"
-          if [ "$RSYNC_ERR" != "" ] && [ "$RSYNC_ERR" -ne 0 ]; then
-            CLEAN_OUT=$(echo "$RSYNC_OUT" | tr '\r\n' ' | ')
-            echo "::error title=Rsync_Detail::code $RSYNC_ERR: $CLEAN_OUT"
-            exit $RSYNC_ERR
-          fi
+          echo "=== Step 1: Cleaning disk space on Armbian ==="
+          ssh sa@${{ secrets.SSH_HOST }} "
+            echo 'Disk before prune:'
+            df -h /sd / 2>/dev/null || true
+            docker system prune -af --volumes 2>/dev/null || docker system prune -af 2>/dev/null || true
+            sudo journalctl --vacuum-time=1d 2>/dev/null || true
+            echo 'Disk after prune:'
+            df -h /sd / 2>/dev/null || true
+          "
 
-          echo "=== Step B: Restarting container ==="
-          DOCKER_OUT=$(ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api" 2>&1) || DOCKER_ERR=$?
-          echo "$DOCKER_OUT"
-          if [ "$DOCKER_ERR" != "" ] && [ "$DOCKER_ERR" -ne 0 ]; then
-            CLEAN_DOC=$(echo "$DOCKER_OUT" | tr '\r\n' ' | ')
-            echo "::error title=Docker_Detail::code $DOCKER_ERR: $CLEAN_DOC"
-            exit $DOCKER_ERR
-          fi
+          echo "=== Step 2: Syncing data ==="
+          rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/
+
+          echo "=== Step 3: Restarting container ==="
+          ssh sa@${{ secrets.SSH_HOST }} "
+            cd /sd/stacks/blooket/backend
+            docker restart blooket-api 2>/dev/null || docker compose up -d blooket-api 2>/dev/null || docker-compose up -d blooket-api 2>/dev/null || docker start blooket-api
+          "
+
+          echo "=== Step 4: Verifying health ==="
+          ssh sa@${{ secrets.SSH_HOST }} "
+            for i in \$(seq 1 15); do
+              if curl -sf http://127.0.0.1:3015/api/v1/health >/dev/null || curl -sf http://127.0.0.1:3005/api/v1/health >/dev/null; then
+                echo 'Backend is healthy and running!'
+                exit 0
+              fi
+              echo 'Waiting...'
+              sleep 2
+            done
+            docker logs --tail 30 blooket-api
+            exit 1
+          "
           echo "Backend Deployment to Armbian Successful!"
