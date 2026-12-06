@@ -57,17 +57,18 @@ jobs:
           npm ci || npm install
           npm run build
 
+      - name: Fix permissions on Armbian
+        run: |
+          ssh sa@${{ secrets.SSH_HOST }} "sudo chown -R sa:sa /sd/stacks/blooket/backend 2>/dev/null || true"
+
       - name: Deploy Backend via rsync
         run: |
-          echo "=== [1/2] Syncing backend files to Armbian ==="
+          echo "=== [1/2] Syncing backend data to /sd/stacks/blooket/backend/data/ ==="
           rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/
-          rsync -avz -e ssh ./dist/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/dist/
-          rsync -avz -e ssh ./package.json ./docker-compose.yaml sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/
 
-          echo "=== [2/2] Ensuring blooket-api is running ==="
+          echo "=== [2/2] Restarting blooket-api container ==="
           ssh sa@${{ secrets.SSH_HOST }} "
-            cd /sd/stacks/blooket/backend &&
-            (docker compose up -d blooket-api 2>/dev/null || docker-compose up -d blooket-api 2>/dev/null || docker restart blooket-api || docker start blooket-api)
+            docker restart blooket-api 2>/dev/null || sudo docker restart blooket-api 2>/dev/null || (cd /sd/stacks/blooket/backend && (docker compose up -d 2>/dev/null || sudo docker compose up -d 2>/dev/null || docker-compose up -d 2>/dev/null || sudo docker-compose up -d 2>/dev/null))
           "
           echo "Backend Deployment to Armbian Successful!"
 
