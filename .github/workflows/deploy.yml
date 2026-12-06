@@ -46,38 +46,16 @@ jobs:
 
       - name: Deploy Backend via SSH Proxy
         run: |
-          echo "=== [1/2] Syncing code on Armbian and restarting container ==="
-          CMD_OUT=$(ssh -o ConnectTimeout=15 -o BatchMode=yes sa@${{ secrets.SSH_HOST }} '
-            git config --global --add safe.directory /sd/stacks/blooket/backend 2>&1 || true
-            cd /sd/stacks/blooket/backend
-            echo "--- remote URL ---"
-            git remote -v
-            echo "--- git status ---"
-            git status
-            echo "--- git fetch ---"
-            git fetch --all --prune
-            echo "--- git checkout ---"
-            git checkout -B uat origin/uat
-            echo "--- git reset ---"
-            git reset --hard origin/uat
-            echo "--- docker restart ---"
-            docker restart blooket-api
-          ' 2>&1) || SSH_EXIT=$?
-          echo "$CMD_OUT"
-          if [ "$SSH_EXIT" != "" ] && [ "$SSH_EXIT" -ne 0 ]; then
-            ONE_LINE=$(echo "$CMD_OUT" | tr '\n' ' | ')
-            echo "::error title=Deploy_Failure::$ONE_LINE"
-            exit $SSH_EXIT
-          fi
-
-          echo "=== [2/2] Verifying health ==="
-          HEALTH_OUT=$(ssh -o ConnectTimeout=15 -o BatchMode=yes sa@${{ secrets.SSH_HOST }} "for i in \$(seq 1 15); do if curl -sf http://127.0.0.1:3015/api/v1/health >/dev/null || curl -sf http://127.0.0.1:3005/api/v1/health >/dev/null; then echo 'HEALTH_OK'; exit 0; fi; sleep 2; done; docker logs --tail 30 blooket-api; exit 1" 2>&1) || HEALTH_EXIT=$?
-          echo "$HEALTH_OUT"
-          if [ "$HEALTH_EXIT" != "" ] && [ "$HEALTH_EXIT" -ne 0 ]; then
-            echo "::error title=Health_Failure::Health check failed: $HEALTH_OUT"
-            exit $HEALTH_EXIT
-          fi
-          echo "Backend Deployment to Armbian Successful!"
+          echo "=== Debugging SSH Connection ==="
+          ssh -vvv sa@${{ secrets.SSH_HOST }} "id" > ssh_out.log 2> ssh_debug.log || SSH_ERR=$?
+          echo "SSH Exit: $SSH_ERR"
+          echo "=== SSH OUT ==="
+          cat ssh_out.log || true
+          echo "=== SSH DEBUG TAIL ==="
+          cat ssh_debug.log | tail -n 30 || true
+          DEBUG_MSG=$(cat ssh_debug.log | tail -n 15 | tr '\r\n' ' | ')
+          echo "::error title=SSH_Debug::$DEBUG_MSG"
+          exit 1
 
       - name: Send Email Notification on Failure
         if: failure() && env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
