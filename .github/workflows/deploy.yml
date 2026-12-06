@@ -65,7 +65,8 @@ jobs:
           ' 2>&1) || SSH_EXIT=$?
           echo "$CMD_OUT"
           if [ "$SSH_EXIT" != "" ] && [ "$SSH_EXIT" -ne 0 ]; then
-            echo "::error title=Deploy_Failure::Deploy failed (exit $SSH_EXIT): $CMD_OUT"
+            ONE_LINE=$(echo "$CMD_OUT" | tr '\n' ' | ')
+            echo "::error title=Deploy_Failure::$ONE_LINE"
             exit $SSH_EXIT
           fi
 
