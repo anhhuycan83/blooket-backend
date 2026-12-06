@@ -45,6 +45,9 @@ jobs:
             --exclude '.git' \
             --exclude 'node_modules' \
             --exclude 'dist' \
+            --exclude '.env' \
+            --exclude '.env.*' \
+            --exclude '*.log' \
             ./ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/
 
           echo "=== Step 2: Prune + rebuild + health check in ONE SSH session ==="
@@ -59,10 +62,12 @@ jobs:
           docker system prune -af >/dev/null 2>&1 || sudo docker system prune -af >/dev/null 2>&1 || true
 
           echo "--- rebuild & start ---"
-          if docker compose version >/dev/null 2>&1; then
-            docker compose up -d --build blooket-api || sudo docker compose up -d --build blooket-api
-          elif command -v docker-compose >/dev/null 2>&1; then
+          # IMPORTANT: only touch blooket-api. Never recreate blooket-tunnel,
+          # so a missing .env / TUNNEL_TOKEN can never take the public site down.
+          if command -v docker-compose >/dev/null 2>&1; then
             docker-compose up -d --build blooket-api || sudo docker-compose up -d --build blooket-api
+          elif docker compose version >/dev/null 2>&1; then
+            docker compose up -d --build blooket-api || sudo docker compose up -d --build blooket-api
           else
             docker restart blooket-api || sudo docker restart blooket-api
           fi

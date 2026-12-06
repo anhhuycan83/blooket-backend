@@ -22,7 +22,7 @@ services:
         volumes:
             - ./data:/app/data
         ports:
-            - "3005:3000"
+            - "3015:3000"
         networks:
             - app-network
 
