@@ -53,41 +53,12 @@ jobs:
           rsync -avz -e ssh ./data/ sa@${{ secrets.SSH_HOST }}:/sd/stacks/blooket/backend/data/
 
           echo "=== [2/2] Ensuring blooket-api is running ==="
-          ssh sa@${{ secrets.SSH_HOST }} "
-            cd /sd/stacks/blooket/backend &&
-            (docker restart blooket-api 2>/dev/null || docker compose up -d blooket-api 2>/dev/null || docker-compose up -d blooket-api 2>/dev/null || docker start blooket-api)
-          "
+          ssh sa@${{ secrets.SSH_HOST }} "docker restart blooket-api || docker start blooket-api"
           echo "Backend Deployment to Armbian Successful!"
 
       - name: Send Email Notification on Failure
-        if: failure() && env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        if: failure() && secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != ''
         uses: dawidd6/action-send-mail@v3
-        env:
-          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
-          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          secure: true
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "[FAILED] ${{ github.repository }} - ${{ github.workflow }} (${{ github.ref_name }})"
-          to: ${{ secrets.MAIL_TO || secrets.MAIL_USERNAME }}
-          from: "GitHub Actions <${{ secrets.MAIL_USERNAME }}>"
-          body: |
-            Workflow: ${{ github.workflow }}
-            Repository: ${{ github.repository }}
-            Branch / Tag: ${{ github.ref_name }}
-            Commit: ${{ github.sha }}
-            Actor: ${{ github.actor }}
-            Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-      - name: Send Email Notification on Failure
-        if: failure() && env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
-        uses: dawidd6/action-send-mail@v3
-        env:
-          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
-          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
         with:
           server_address: smtp.gmail.com
           server_port: 465
